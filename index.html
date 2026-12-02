@@ -52,11 +52,23 @@
       color: #000;
     }
 
-    /* 画面左1/3の操作領域 */
+    /* 画面左1/3：長押しで画像切替（口パク） */
     #leftArea {
       position: fixed;
       top: 0;
       left: 0;
+      bottom: 0;
+      width: 33.3333%;
+      z-index: 10;
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    /* 画面右1/3：タップで再生・停止（上下スワイプで曲切替） */
+    #rightArea {
+      position: fixed;
+      top: 0;
+      right: 0;
       bottom: 0;
       width: 33.3333%;
       z-index: 10;
@@ -154,6 +166,7 @@
 <body>
   <main id="screen" aria-label="口パクプレイヤー">
     <div id="leftArea"></div>
+    <div id="rightArea"></div>
   </main>
 
   <div id="character">
@@ -166,10 +179,10 @@
     <div id="status">待機中</div>
     <div class="guide">
       【左1/3エリア】<br>
+      長押し：画像切替（口パク）<br><br>
+      【右1/3エリア】<br>
       タップ：再生・停止<br>
-      上スワイプ：次<br>
-      下スワイプ：前<br>
-      長押し：口パク
+      上スワイプ：次 / 下スワイプ：前
     </div>
 
     <div>
@@ -222,6 +235,7 @@
     const character = document.getElementById("character");
     const statusEl = document.getElementById("status");
     const leftArea = document.getElementById("leftArea");
+    const rightArea = document.getElementById("rightArea");
     const toggleSettingsBtn = document.getElementById("toggleSettingsBtn");
     const settingsPanel = document.getElementById("settingsPanel");
 
@@ -344,14 +358,14 @@
       }
     });
 
-    // 左1/3エリア：タップ・上下スワイプ・長押し
-    let activePointerId = null;
-    let startX = 0;
-    let startY = 0;
-    let moved = false;
+    // 左1/3エリア：長押しで画像切替（口パク）
+    let leftPointerId = null;
+    let leftStartX = 0;
+    let leftStartY = 0;
+    let leftMoved = false;
     let longPressTimer = null;
 
-    function resetGesture() {
+    function stopLongPress() {
       if (longPressTimer) {
         clearTimeout(longPressTimer);
         longPressTimer = null;
@@ -360,67 +374,97 @@
         isLongPressing = false;
         syncMouthLoop();
       }
-      activePointerId = null;
-      moved = false;
+    }
+
+    function resetLeftGesture() {
+      stopLongPress();
+      leftPointerId = null;
+      leftMoved = false;
     }
 
     leftArea.addEventListener("pointerdown", e => {
-      if (activePointerId !== null) return;
-      activePointerId = e.pointerId;
-      startX = e.clientX;
-      startY = e.clientY;
-      moved = false;
+      if (leftPointerId !== null) return;
+      leftPointerId = e.pointerId;
+      leftStartX = e.clientX;
+      leftStartY = e.clientY;
+      leftMoved = false;
 
       longPressTimer = setTimeout(() => {
         longPressTimer = null;
-        if (activePointerId !== null && !moved) {
+        if (leftPointerId !== null && !leftMoved) {
           isLongPressing = true;
           syncMouthLoop();
         }
       }, LONG_PRESS_DELAY_MS);
     });
 
+    // 右1/3エリア：タップで再生・停止（上下スワイプで曲切替）
+    let rightPointerId = null;
+    let rightStartY = 0;
+    let rightMoved = false;
+
+    function resetRightGesture() {
+      rightPointerId = null;
+      rightMoved = false;
+    }
+
+    rightArea.addEventListener("pointerdown", e => {
+      if (rightPointerId !== null) return;
+      rightPointerId = e.pointerId;
+      rightStartY = e.clientY;
+      rightMoved = false;
+    });
+
     window.addEventListener("pointermove", e => {
-      if (e.pointerId !== activePointerId) return;
-      if (Math.hypot(e.clientX - startX, e.clientY - startY) > 14) {
-        moved = true;
-        if (longPressTimer) {
-          clearTimeout(longPressTimer);
-          longPressTimer = null;
+      if (e.pointerId === leftPointerId) {
+        if (Math.hypot(e.clientX - leftStartX, e.clientY - leftStartY) > 14) {
+          leftMoved = true;
+          stopLongPress();
+        }
+      }
+      if (e.pointerId === rightPointerId) {
+        if (Math.abs(e.clientY - rightStartY) > 14) {
+          rightMoved = true;
         }
       }
     });
 
     window.addEventListener("pointerup", e => {
-      if (e.pointerId !== activePointerId) return;
-      const dy = e.clientY - startY;
-      const wasLongPressing = isLongPressing;
-      const wasMoved = moved;
-
-      resetGesture();
-
-      if (wasLongPressing) return;
-
-      if (dy <= -SWIPE_THRESHOLD_PX) {
-        if (current < speeches.length - 1) loadAndPlay(current + 1);
+      if (e.pointerId === leftPointerId) {
+        resetLeftGesture();
         return;
       }
 
-      if (dy >= SWIPE_THRESHOLD_PX) {
-        if (current > 0) loadAndPlay(current - 1);
-        return;
-      }
+      if (e.pointerId === rightPointerId) {
+        const dy = e.clientY - rightStartY;
+        const wasMoved = rightMoved;
+        resetRightGesture();
 
-      if (!wasMoved) {
-        togglePlayback();
+        if (dy <= -SWIPE_THRESHOLD_PX) {
+          if (current < speeches.length - 1) loadAndPlay(current + 1);
+          return;
+        }
+
+        if (dy >= SWIPE_THRESHOLD_PX) {
+          if (current > 0) loadAndPlay(current - 1);
+          return;
+        }
+
+        if (!wasMoved) {
+          togglePlayback();
+        }
       }
     });
 
     window.addEventListener("pointercancel", e => {
-      if (e.pointerId === activePointerId) resetGesture();
+      if (e.pointerId === leftPointerId) resetLeftGesture();
+      if (e.pointerId === rightPointerId) resetRightGesture();
     });
 
-    window.addEventListener("blur", resetGesture);
+    window.addEventListener("blur", () => {
+      resetLeftGesture();
+      resetRightGesture();
+    });
 
     document.addEventListener("contextmenu", event => {
       if (!event.target.closest("#settingsPanel")) event.preventDefault();
@@ -428,6 +472,7 @@
     document.addEventListener("gesturestart", event => event.preventDefault());
 
     // 設定ボタン
+    toggleSettingsBtn.addEventListener("pointerdown", e => e.stopPropagation());
     toggleSettingsBtn.addEventListener("pointerup", e => {
       e.preventDefault();
       e.stopPropagation();
